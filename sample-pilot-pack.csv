@@ -1,0 +1,4 @@
+order_id,awb_number,customer_name,phone,preferred_language,brand_name,product_name,cod_amount,shipping_address,city,state,pincode,ndr_reason
+PLT-3001,AWB88993001,Varsha Kulkarni,+919822333001,mr,AyurGlow Skincare,Kumkumadi Glow Cream,1099,"Flat 302, Anand Park, Aundh, Pune",Pune,Maharashtra,411007,Customer unavailable - door locked
+PLT-3002,AWB88993002,Deepak Sharma,+919811333002,hi,VedaFit Nutrition,Plant Protein Vanilla (1kg),1799,"Plot 22, Malviya Nagar, Near Metro Gate 2, Jaipur",Jaipur,Rajasthan,302017,Wrong or incomplete address
+PLT-3003,AWB88993003,Shreya Nair,+919845333003,en,Deccan Brew Co,Specialty Roast Trio,1299,"4th Cross, Indiranagar 2nd Stage, Bengaluru",Bengaluru,Karnataka,560038,Customer unreachable - phone switched off

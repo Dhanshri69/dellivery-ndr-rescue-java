@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: dellivery-ndr-api
+    runtime: node
+    rootDir: server
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: DATABASE_PATH
+        value: /var/data/dellivery.sqlite
+      - key: CORS_ORIGIN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: TMS_WEBHOOK_SECRET
+        generateValue: true
+    disk:
+      name: sqlite-data
+      mountPath: /var/data
+      sizeGB: 1
