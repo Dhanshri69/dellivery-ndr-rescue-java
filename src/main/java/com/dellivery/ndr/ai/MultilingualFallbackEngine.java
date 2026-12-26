@@ -1,0 +1,341 @@
+package com.dellivery.ndr.ai;
+
+import com.dellivery.ndr.ai.AiModels.AiTurnAnalysis;
+import com.dellivery.ndr.ai.AiModels.OrderContext;
+import java.text.NumberFormat;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.springframework.stereotype.Component;
+
+@Component
+public class MultilingualFallbackEngine {
+
+    private static final List<String> MARATHI_MARKERS = List.of(
+        "आहे", "आहेत", "नाही", "नाहीये", "उद्या", "परवा", "पत्ता", "माझा", "माझी", "माझे",
+        "मला", "तुम्ही", "तुमची", "कृपया", "डिलिव्हर", "डिलिव्हरी", "ऑर्डर", "पाठवा", "करा",
+        "करायची", "रद्द", "पुन्हा", "शेड्यूल", "होय", "हवी", "नको", "संध्याकाळी", "सकाळी",
+        "बदला", "अपडेट", "उद्यासाठी", "मदत", "माणसाशी", "बोलायचे", "घरी", "नव्हतो", "नव्हते",
+        "udya", "parva", "patta", "mala", "nakko", "nako", "havi", "pathva", "krupaya", "ho", "ahe"
+    );
+
+    private static final List<String> HINDI_MARKERS = List.of(
+        "है", "हैं", "नहीं", "कल", "परसों", "पता", "मेरा", "मेरी", "मुझे", "आप", "आपका",
+        "कृपया", "डिलीवर", "डिलीवरी", "ऑर्डर", "भेज", "भेजें", "कीजिए", "दीजिए", "करो", "करना",
+        "रद्द", "दोबारा", "शेड्यूल", "हाँ", "हा", "चाहिए", "मत", "शाम", "सुबह", "बदल", "अपडेट",
+        "सपोर्ट", "बात", "कस्टमर", "मदद", "घर", "उपलब्ध", "बिल्कुल", "ठीक",
+        "kal", "parson", "pata", "mujhe", "nahi", "haan", "chahiye", "bhej", "dijiye", "kijiye", "baat"
+    );
+
+    private static final Pattern DEVANAGARI = Pattern.compile("[\\u0900-\\u097F]");
+    private static final Pattern LATIN_WORD = Pattern.compile("[a-z]{3,}", Pattern.CASE_INSENSITIVE);
+    private static final Pattern MR_EXACT = Pattern.compile("(आहे|तुम्ही|मला|उद्या|पत्ता|पाठवा|हवी|नको|करायची|बोलायचे)");
+    private static final Pattern HI_EXACT = Pattern.compile("(है|मुझे|कल|पता|भेज|चाहिए|दीजिए|कीजिए|बात|कस्टमर)");
+    private static final Pattern ISO_DATE = Pattern.compile("\\b(20\\d{2}-\\d{2}-\\d{2})\\b");
+    private static final Pattern DM_DATE = Pattern.compile("\\b(\\d{1,2})[/-](\\d{1,2})(?:[/-](20\\d{2}))?\\b");
+    private static final Pattern ADDRESS_HINTS = Pattern.compile(
+        "(flat|house|h\\.?no|plot|building|apt|tower|road|rd|lane|marg|nagar|sector|block|colony|near|opp|floor|wing|society|heights|residency|pune|mumbai|delhi|jaipur|thane|nashik|noida|bengaluru|hyderabad|nagpur|indore|lucknow|\\b\\d{6}\\b)",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final List<Pattern> ADDRESS_PREFIXES = List.of(
+        Pattern.compile("(?:new address|updated address|address is|deliver to|update address to|address)[:\\s-]+(.+)", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("(?:सही पता है|नया पता|पता अपडेट करें|पता है|पता)[:\\s-]+(.+)"),
+        Pattern.compile("(?:माझा पत्ता|नवीन पत्ता|अचूक पत्ता|पत्ता अपडेट करा|पत्ता)[:\\s-]+(.+)")
+    );
+    private static final Pattern CONFIRM_CANCEL_EN = Pattern.compile("\\b(yes cancel|confirm cancel|cancel it|confirm|yes|haan cancel|radd kara|ho radd|cancel confirm)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CONFIRM_CANCEL_INDIC = Pattern.compile("हाँ[\\s,]*रद्द|रद्द करा|हो[\\s,]*रद्द|कन्फर्म");
+    private static final Pattern REJECT_CANCEL_EN = Pattern.compile("\\b(no|keep|don't cancel|dont cancel|do not cancel|deliver|reschedule|nope|nahi|nako)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern REJECT_CANCEL_INDIC = Pattern.compile("नहीं|नको|ठेवा|रद्द करू नका|डिलीवर|हवी");
+    private static final Pattern HUMAN_EN = Pattern.compile("\\b(human|agent|operator|support|manager|executive|call me|talk to someone|dispute|complaint|fraud|wrong amount|overcharged)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HUMAN_INDIC = Pattern.compile("सपोर्ट|कस्टमर केयर|इंसान|ऑपरेटर|शिकायत|बिल ज्यादा|मदत|माणसाशी|बोलायचे|तक्रार");
+    private static final Pattern CANCEL_EN = Pattern.compile("\\b(cancel|dont want|don't want|do not want|never ordered|didn't order|did not order|refuse|return it|radd)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CANCEL_INDIC = Pattern.compile("रद्द|कैंसिल|नहीं चाहिए|नहीं किया|नको आहे|केली नाही");
+    private static final Pattern ADDRESS_KW_EN = Pattern.compile("\\b(wrong address|update address|change address|new address|landmark|incomplete address|shift address)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ADDRESS_KW_INDIC = Pattern.compile("पता|पत्ता|लँडमार्क|लैंडमार्क|address", Pattern.CASE_INSENSITIVE);
+    private static final Pattern RESCHEDULE_EN = Pattern.compile("\\b(reschedule|re-attempt|later|evening|morning|available tomorrow|next slot|postpone|send tomorrow|deliver tomorrow)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern RESCHEDULE_INDIC = Pattern.compile("दोबारा|शेड्यूल|उद्या|कल|परवा|परसों|संध्याकाळी|शाम|सुबह|सकाळी|पाठवा|भेज");
+    private static final Pattern CONFIRM_ORDER_EN = Pattern.compile("\\b(yes|confirm|want this order|want the order|deliver it|send it|i am available|im available|ready|ok|okay|sure|please deliver)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CONFIRM_ORDER_INDIC = Pattern.compile("हाँ|हा|हवी आहे|होय|हो|चाहिए|लेना है|पुष्टि");
+    private static final Pattern GREETING_PAT = Pattern.compile("^(hi|hello|hey|namaste|namaskar|नमस्ते|नमस्कार)[!.\\s]*$", Pattern.CASE_INSENSITIVE);
+
+    public String detectLanguage(String text, String fallback) {
+        String fb = (fallback != null && List.of("en", "hi", "mr").contains(fallback)) ? fallback : "en";
+        String cleaned = text == null ? "" : text.trim();
+        if (cleaned.isEmpty()) return fb;
+        String lower = cleaned.toLowerCase(Locale.ROOT);
+
+        double mrScore = 0;
+        double hiScore = 0;
+
+        for (String w : MARATHI_MARKERS) {
+            if (lower.contains(w)) {
+                mrScore += DEVANAGARI.matcher(w).find() ? 2.2 : 1.0;
+            }
+        }
+        for (String w : HINDI_MARKERS) {
+            if (lower.contains(w)) {
+                hiScore += DEVANAGARI.matcher(w).find() ? 2.0 : 1.0;
+            }
+        }
+
+        if (cleaned.contains("ळ")) mrScore += 4;
+        if (MR_EXACT.matcher(cleaned).find()) mrScore += 4;
+        if (HI_EXACT.matcher(cleaned).find()) hiScore += 4;
+
+        if (mrScore > hiScore && mrScore >= 1.5) return "mr";
+        if (hiScore > mrScore && hiScore >= 1.5) return "hi";
+        if (mrScore > 0 && mrScore == hiScore) return "mr".equals(fb) ? "mr" : "hi";
+        if (DEVANAGARI.matcher(cleaned).find()) return "mr".equals(fb) ? "mr" : "hi";
+        if (LATIN_WORD.matcher(cleaned).find()) return "en";
+        return fb;
+    }
+
+    public String extractDate(String text) {
+        String lower = (text == null ? "" : text).toLowerCase(Locale.ROOT);
+        Matcher iso = ISO_DATE.matcher(lower);
+        if (iso.find()) return iso.group(1);
+
+        Matcher dm = DM_DATE.matcher(lower);
+        if (dm.find()) {
+            int day = Integer.parseInt(dm.group(1));
+            int month = Integer.parseInt(dm.group(2));
+            int year = dm.group(3) != null ? Integer.parseInt(dm.group(3)) : LocalDate.now().getYear();
+            if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+                return String.format("%04d-%02d-%02d", year, month, day);
+            }
+        }
+
+        LocalDate today = LocalDate.now();
+        if (lower.contains("day after") || lower.contains("parso") || lower.contains("परसों") || lower.contains("परवा")) {
+            return today.plusDays(2).toString();
+        }
+        if (lower.contains("today") || lower.contains("aaj") || lower.contains("आज")) {
+            return today.toString();
+        }
+        if (lower.contains("tomorrow") || lower.contains("next day") || lower.contains("kal")
+            || lower.contains("कल") || lower.contains("उद्या") || lower.contains("udya")) {
+            return today.plusDays(1).toString();
+        }
+        if (lower.contains("next week") || lower.contains("अगले हफ्ते") || lower.contains("पुढच्या आठवड्यात")) {
+            return today.plusDays(7).toString();
+        }
+        for (DayOfWeek dow : DayOfWeek.values()) {
+            String name = dow.name().toLowerCase(Locale.ROOT);
+            if (lower.contains(name)) {
+                int diff = (dow.getValue() - today.getDayOfWeek().getValue() + 7) % 7;
+                if (diff == 0) diff = 7;
+                return today.plusDays(diff).toString();
+            }
+        }
+        return null;
+    }
+
+    public String extractAddress(String text) {
+        String cleaned = text == null ? "" : text.trim();
+        if (cleaned.length() < 10) return null;
+
+        for (Pattern re : ADDRESS_PREFIXES) {
+            Matcher m = re.matcher(cleaned);
+            if (m.find() && m.group(1).trim().length() >= 10) {
+                return m.group(1).replaceAll("\\s*(असा अपडेट करा|अपडेट करें|please|plz)\\.?$", "").trim();
+            }
+        }
+
+        if (ADDRESS_HINTS.matcher(cleaned).find() && (cleaned.contains(",") || cleaned.matches(".*\\d.*"))) {
+            return cleaned;
+        }
+        return null;
+    }
+
+    public String generateOutreach(OrderContext ctx) {
+        String firstName = ctx.customerName().split(" ")[0];
+        String amountText = "₹" + formatInrNumber(ctx.codAmount().doubleValue()) + " COD";
+
+        if ("hi".equals(ctx.language())) {
+            return switch (ctx.reason()) {
+                case "wrong_address" -> "नमस्ते " + firstName + " जी! आज आपका " + ctx.brandName() + " का ऑर्डर " + ctx.orderId() + " (" + amountText + ") डिलीवर नहीं हो पाया क्योंकि पता अधूरा या गलत था। कृपया सही पता और लैंडमार्क शेयर करें ताकि हम दोबारा डिलीवरी भेज सकें।";
+                case "did_not_place_order" -> "नमस्ते " + firstName + " जी! आपका " + ctx.brandName() + " ऑर्डर " + ctx.orderId() + " (" + ctx.productName() + ", " + amountText + ") आज डिलीवर नहीं हो पाया क्योंकि बताया गया कि यह ऑर्डर आपने नहीं किया। कृपया पुष्टि करें: क्या आप यह ऑर्डर लेना चाहते हैं या इसे रद्द करना चाहते हैं?";
+                case "refused_delivery" -> "नमस्ते " + firstName + " जी! ऑर्डर " + ctx.orderId() + " (" + ctx.productName() + ", " + amountText + ") आज स्वीकार नहीं किया गया। क्या आप डिलीवरी दोबारा शेड्यूल करना चाहते हैं, कोई सहायता चाहिए, या ऑर्डर रद्द करना चाहते हैं?";
+                case "customer_unreachable" -> "नमस्ते " + firstName + " जी! हमारे राइडर आपसे फोन पर संपर्क नहीं कर पाए। आपका ऑर्डर " + ctx.orderId() + " (" + amountText + ") तैयार है — कृपया पुष्टि करें कि क्या आप इसे लेना चाहते हैं या कल डिलीवरी शेड्यूल करें?";
+                default -> "नमस्ते " + firstName + " जी! आज आपका ऑर्डर " + ctx.orderId() + " (" + ctx.brandName() + ", " + amountText + ") डिलीवर नहीं हो पाया। क्या आप डिलीवरी दोबारा शेड्यूल करना चाहेंगे?";
+            };
+        }
+
+        if ("mr".equals(ctx.language())) {
+            return switch (ctx.reason()) {
+                case "wrong_address" -> "नमस्कार " + firstName + " जी! आज तुमची " + ctx.brandName() + " ची ऑर्डर " + ctx.orderId() + " (" + amountText + ") अपुऱ्या किंवा चुकीच्या पत्त्यामुळे डिलिव्हर होऊ शकली नाही. कृपया तुमचा अचूक पत्ता आणि लँडमार्क पाठवा, आम्ही पुन्हा डिलिव्हरी पाठवू.";
+                case "did_not_place_order" -> "नमस्कार " + firstName + " जी! तुमची " + ctx.brandName() + " ऑर्डर " + ctx.orderId() + " (" + ctx.productName() + ", " + amountText + ") आज डिलिव्हर झाली नाही कारण ही ऑर्डर तुम्ही केली नसल्याचे सांगण्यात आले. कृपया खात्री करा: तुम्हाला ही ऑर्डर हवी आहे की रद्द करायची आहे?";
+                case "refused_delivery" -> "नमस्कार " + firstName + " जी! तुमची ऑर्डर " + ctx.orderId() + " (" + ctx.productName() + ", " + amountText + ") आज स्वीकारली गेली नाही. तुम्हाला डिलिव्हरी पुन्हा शेड्यूल करायची आहे का, की आमच्या सपोर्ट टीमची मदत हवी आहे?";
+                case "customer_unreachable" -> "नमस्कार " + firstName + " जी! आमच्या रायडरचा तुमच्याशी फोनवर संपर्क होऊ शकला नाही. तुमची ऑर्डर " + ctx.orderId() + " (" + amountText + ") तयार आहे — कृपया कळवा, तुम्हाला ती कधी डिलिव्हर हवी आहे?";
+                default -> "नमस्कार " + firstName + " जी! आज तुमची ऑर्डर " + ctx.orderId() + " (" + ctx.brandName() + ", " + amountText + ") डिलिव्हर होऊ शकली नाही. तुम्हाला डिलिव्हरी पुन्हा शेड्यूल करायची आहे का?";
+            };
+        }
+
+        return switch (ctx.reason()) {
+            case "wrong_address" -> "Hello " + firstName + "! We couldn't deliver your " + ctx.brandName() + " order " + ctx.orderId() + " (" + amountText + ") today because the address seemed incomplete. Please share your complete address or a nearby landmark so we can re-attempt delivery.";
+            case "did_not_place_order" -> "Hello " + firstName + "! Our delivery partner could not complete your " + ctx.brandName() + " order " + ctx.orderId() + " (" + ctx.productName() + ", " + amountText + ") because it was marked as not placed. Please confirm if you want this order or would like to request cancellation.";
+            case "refused_delivery" -> "Hello " + firstName + "! Your order " + ctx.orderId() + " (" + ctx.productName() + ", " + amountText + ") was refused on delivery today. Would you like us to reschedule, update any detail, connect you with support, or cancel this order?";
+            case "customer_unreachable" -> "Hello " + firstName + "! Our rider couldn't reach you on phone for order " + ctx.orderId() + " (" + ctx.brandName() + ", " + amountText + "). Please confirm if you still want this order delivered or pick a convenient reschedule date.";
+            default -> "Hello " + firstName + "! We couldn't deliver your order " + ctx.orderId() + " (" + ctx.brandName() + ", " + amountText + ") today. Would you like to reschedule delivery?";
+        };
+    }
+
+    public AiTurnAnalysis analyzeReply(String text, OrderContext ctx, String explicitLanguage) {
+        String detectedLanguage = (explicitLanguage != null && !explicitLanguage.isBlank())
+            ? explicitLanguage
+            : detectLanguage(text, ctx.language());
+        String safeText = text == null ? "" : text;
+        String lower = safeText.toLowerCase(Locale.ROOT).trim();
+        String extractedDate = extractDate(safeText);
+        String extractedAddress = extractAddress(safeText);
+
+        // Explicit cancellation confirmation safety gate
+        if (ctx.awaitingCancelConfirmation()) {
+            boolean confirm = CONFIRM_CANCEL_EN.matcher(lower).find() || CONFIRM_CANCEL_INDIC.matcher(safeText).find();
+            boolean reject = REJECT_CANCEL_EN.matcher(lower).find() || REJECT_CANCEL_INDIC.matcher(safeText).find();
+            if (confirm && !reject) {
+                return new AiTurnAnalysis(
+                    "fallback", detectedLanguage, "confirm_cancel", 0.96, null, null,
+                    localize(detectedLanguage,
+                        "Your order " + ctx.orderId() + " has been cancelled as explicitly confirmed, and our TMS has been updated. No further delivery attempts will be made.",
+                        "आपकी स्पष्ट पुष्टि के बाद ऑर्डर " + ctx.orderId() + " रद्द कर दिया गया है और TMS अपडेट हो गया है। अब दोबारा डिलीवरी प्रयास नहीं किया जाएगा।",
+                        "तुमच्या स्पष्ट संमतीनंतर ऑर्डर " + ctx.orderId() + " रद्द करण्यात आली आहे आणि TMS अपडेट झाले आहे. आता पुन्हा डिलिव्हरी प्रयत्न केला जाणार नाही."),
+                    "Execute cancel_order tool and mark TMS status as CANCELLED.",
+                    null
+                );
+            }
+            if (reject) {
+                return new AiTurnAnalysis(
+                    "fallback", detectedLanguage, "reject_cancel", 0.93, null, null,
+                    localize(detectedLanguage,
+                        "Great! We will NOT cancel order " + ctx.orderId() + ". Would you like to reschedule delivery for tomorrow or confirm your current address?",
+                        "बहुत बढ़िया! हम ऑर्डर " + ctx.orderId() + " रद्द नहीं करेंगे। क्या आप डिलीवरी कल के लिए शेड्यूल करना चाहेंगे या अपना पता अपडेट करना चाहेंगे?",
+                        "छान! आम्ही ऑर्डर " + ctx.orderId() + " रद्द करणार नाही. तुम्हाला डिलिव्हरी उद्यासाठी शेड्यूल करायची आहे का, की पत्ता अपडेट करायचा आहे?"),
+                    "Keep order active and offer reschedule or confirmation.",
+                    null
+                );
+            }
+        }
+
+        // Human support escalation
+        if (HUMAN_EN.matcher(lower).find() || HUMAN_INDIC.matcher(safeText).find()) {
+            String snippet = safeText.length() > 120 ? safeText.substring(0, 120) : safeText;
+            return new AiTurnAnalysis(
+                "fallback", detectedLanguage, "human_support", 0.94, null, null,
+                localize(detectedLanguage,
+                    "I have escalated order " + ctx.orderId() + " to a human operations specialist. They will reach out to you shortly and your case is safely on hold in our TMS.",
+                    "मैंने ऑर्डर " + ctx.orderId() + " को हमारी ह्यूमन सपोर्ट टीम को ट्रांसफर कर दिया है। हमारे ऑपरेटर जल्द ही आपसे संपर्क करेंगे और आपका केस TMS में सुरक्षित होल्ड पर है।",
+                    "मी ऑर्डर " + ctx.orderId() + " आमच्या सपोर्ट टीमकडे पाठवली आहे. आमचे ऑपरेटर लवकरच तुमच्याशी संपर्क साधतील आणि तुमची केस TMS मध्ये होल्डवर ठेवली आहे."),
+                "Execute escalate_to_human tool and hold order in TMS.",
+                "Customer requested human support: \"" + snippet + "\""
+            );
+        }
+
+        // Cancellation request (ALWAYS hold for explicit confirmation first!)
+        if (CANCEL_EN.matcher(lower).find() || CANCEL_INDIC.matcher(safeText).find()) {
+            String amt = formatInrNumber(ctx.codAmount().doubleValue());
+            return new AiTurnAnalysis(
+                "fallback", detectedLanguage, "cancel_request", 0.91, null, null,
+                localize(detectedLanguage,
+                    "Before I cancel order " + ctx.orderId() + " (" + ctx.productName() + ", ₹" + amt + " COD), please explicitly confirm by replying \"YES CANCEL\" or keep it by replying \"Keep order\".",
+                    "ऑर्डर " + ctx.orderId() + " (" + ctx.productName() + ", ₹" + amt + " COD) को रद्द करने से पहले कृपया स्पष्ट पुष्टि करें: रद्द करने के लिए \"YES CANCEL\" लिखें या ऑर्डर रखने के लिए \"Keep order\" लिखें।",
+                    "ऑर्डर " + ctx.orderId() + " (" + ctx.productName() + ", ₹" + amt + " COD) रद्द करण्यापूर्वी कृपया स्पष्ट खात्री करा: रद्द करण्यासाठी \"YES CANCEL\" लिहा किंवा ऑर्डर ठेवण्यासाठी \"Keep order\" लिहा."),
+                "High-impact action: hold for explicit customer confirmation before calling cancel_order.",
+                null
+            );
+        }
+
+        // Address update
+        if (extractedAddress != null || ADDRESS_KW_EN.matcher(lower).find() || ADDRESS_KW_INDIC.matcher(safeText).find()) {
+            if (extractedAddress != null) {
+                return new AiTurnAnalysis(
+                    "fallback", detectedLanguage, "update_address", 0.92, null, extractedAddress,
+                    localize(detectedLanguage,
+                        "Thank you! I have updated the delivery address for order " + ctx.orderId() + " to \"" + extractedAddress + "\" and synced the update with our TMS. Our rider will re-attempt delivery shortly.",
+                        "धन्यवाद! ऑर्डर " + ctx.orderId() + " का नया डिलीवरी पता \"" + extractedAddress + "\" अपडेट कर दिया गया है और TMS में सिंक हो गया है। हमारा राइडर जल्द ही दोबारा डिलीवरी करेगा।",
+                        "धन्यवाद! ऑर्डर " + ctx.orderId() + " साठी नवीन पत्ता \"" + extractedAddress + "\" अपडेट केला आहे आणि TMS मध्ये सिंक केला आहे. आमचा रायडर लवकरच पुन्हा डिलिव्हरी करेल."),
+                    "Execute update_delivery_address tool and sync TMS.",
+                    null
+                );
+            }
+            return new AiTurnAnalysis(
+                "fallback", detectedLanguage, "update_address", 0.78, null, null,
+                localize(detectedLanguage,
+                    "Sure! Please send your complete delivery address including house/flat number, street, nearby landmark, and pincode for order " + ctx.orderId() + ".",
+                    "बिल्कुल! कृपया ऑर्डर " + ctx.orderId() + " के लिए अपना पूरा पता (मकान/फ्लैट नंबर, गली, लैंडमार्क और पिनकोड) भेजें।",
+                    "नक्कीच! कृपया ऑर्डर " + ctx.orderId() + " साठी तुमचा पूर्ण पत्ता (घर/फ्लॅट नंबर, रस्ता, जवळचा लँडमार्क आणि पिनकोड) पाठवा."),
+                "Collect full validated address string before invoking update_delivery_address.",
+                null
+            );
+        }
+
+        // Reschedule delivery
+        if (extractedDate != null || RESCHEDULE_EN.matcher(lower).find() || RESCHEDULE_INDIC.matcher(safeText).find()) {
+            String targetDate = extractedDate != null ? extractedDate : LocalDate.now().plusDays(1).toString();
+            return new AiTurnAnalysis(
+                "fallback", detectedLanguage, "reschedule", extractedDate != null ? 0.94 : 0.85, targetDate, null,
+                localize(detectedLanguage,
+                    "Done! Your order " + ctx.orderId() + " has been rescheduled for " + targetDate + " and our TMS has been updated. Our rider will notify you before arrival.",
+                    "हो गया! आपका ऑर्डर " + ctx.orderId() + " दिनांक " + targetDate + " के लिए दोबारा शेड्यूल कर दिया गया है और TMS अपडेट हो गया है। राइडर पहुंचने से पहले आपको सूचना देगा।",
+                    "झाले! तुमची ऑर्डर " + ctx.orderId() + " दिनांक " + targetDate + " साठी पुन्हा शेड्यूल करण्यात आली आहे आणि TMS अपडेट झाले आहे. रायडर येण्यापूर्वी तुम्हाला कळवेल."),
+                "Execute reschedule_delivery tool for " + targetDate + ".",
+                null
+            );
+        }
+
+        // Confirm delivery
+        if (CONFIRM_ORDER_EN.matcher(lower).find() || CONFIRM_ORDER_INDIC.matcher(safeText).find()) {
+            return new AiTurnAnalysis(
+                "fallback", detectedLanguage, "confirm_order", 0.91, null, null,
+                localize(detectedLanguage,
+                    "Confirmed! Thank you for verifying order " + ctx.orderId() + ". We have marked it ready for re-delivery in our TMS.",
+                    "पुष्टि हो गई! ऑर्डर " + ctx.orderId() + " वेरिफाई करने के लिए धन्यवाद। हमने इसे TMS में दोबारा डिलीवरी के लिए तैयार मार्क कर दिया है।",
+                    "खात्री झाली! ऑर्डर " + ctx.orderId() + " कन्फर्म केल्याबद्दल धन्यवाद. आम्ही TMS मध्ये ती पुन्हा डिलिव्हरीसाठी तयार म्हणून अपडेट केली आहे."),
+                "Execute confirm_delivery tool and queue for next dispatch.",
+                null
+            );
+        }
+
+        // Greeting
+        String cleanedGreeting = lower.replaceAll("[.,!]", "").trim();
+        if (GREETING_PAT.matcher(cleanedGreeting).matches()) {
+            OrderContext langCtx = new OrderContext(
+                ctx.orderId(), ctx.customerName(), ctx.brandName(), ctx.productName(), ctx.codAmount(),
+                ctx.shippingAddress(), ctx.city(), ctx.pincode(), ctx.reason(), ctx.rawReason(),
+                detectedLanguage, ctx.awaitingCancelConfirmation()
+            );
+            return new AiTurnAnalysis(
+                "fallback", detectedLanguage, "greeting", 0.80, null, null,
+                generateOutreach(langCtx),
+                "Greet customer and prompt for reschedule, address correction, or confirmation.",
+                null
+            );
+        }
+
+        String snippet = safeText.length() > 100 ? safeText.substring(0, 100) : safeText;
+        return new AiTurnAnalysis(
+            "fallback", detectedLanguage, "unknown", 0.45, null, null,
+            localize(detectedLanguage,
+                "I want to make sure we resolve order " + ctx.orderId() + " quickly. Please choose one: reschedule delivery (e.g. \"tomorrow\"), share your updated address, confirm you want the order, request cancellation, or type \"support\" for a human operator.",
+                "मैं ऑर्डर " + ctx.orderId() + " को जल्दी सुलझाना चाहता हूँ। कृपया बताएं: डिलीवरी दोबारा शेड्यूल करें (जैसे \"कल\"), नया पता भेजें, ऑर्डर कन्फर्म करें, कैंसिल रिक्वेस्ट करें, या मानव सहायता के लिए \"सपोर्ट\" लिखें।",
+                "तुमची ऑर्डर " + ctx.orderId() + " लवकरात लवकर सोडवण्यासाठी कृपया एक निवडा: डिलिव्हरी पुन्हा शेड्यूल करा (उदा. \"उद्या\"), नवीन पत्ता पाठवा, ऑर्डर कन्फर्म करा, रद्द करण्याची विनंती करा, किंवा ऑपरेटरसाठी \"मदत\" लिहा."),
+            "Prompt customer clearly with structured recovery options; escalate if unresolved.",
+            "Low-confidence reply could not be resolved automatically: \"" + snippet + "\""
+        );
+    }
+
+    public String localize(String lang, String en, String hi, String mr) {
+        if ("hi".equals(lang)) return hi;
+        if ("mr".equals(lang)) return mr;
+        return en;
+    }
+
+    private String formatInrNumber(double amount) {
+        NumberFormat nf = NumberFormat.getNumberInstance(Locale.forLanguageTag("en-IN"));
+        nf.setMaximumFractionDigits(0);
+        return nf.format(Math.round(amount));
+    }
+}
